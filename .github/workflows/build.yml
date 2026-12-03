@@ -1,0 +1,128 @@
+        if: runner.os == 'Linux'
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed \
+            --name LocalActionsRunner app.py
+          mkdir -p package
+          cp dist/LocalActionsRunner package/
+          cp build/act/act package/
+
+      - name: Build application (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed `
+            --name LocalActionsRunner app.py
+          New-Item -ItemType Directory -Force -Path package | Out-Null
+          Copy-Item dist/LocalActionsRunner.exe package/
+          Copy-Item build/act/act.exe package/
+
+      - name: Build application (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          pyinstaller --noconfirm --clean --windowed \
+            --name LocalActionsRunner app.py
+          mkdir -p package
+          cp -R dist/LocalActionsRunner.app package/
+          # Include act alongside the app for users who launch it from a terminal
+          # or configure the app to locate its bundled helper.
+          cp build/act/act package/
+
+      # Linux AppImage packaging.
+      - name: Install AppImage build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y desktop-file-utils file fuse jq
+
+      - name: Create Linux AppDir
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir -p AppDir/usr/bin AppDir/usr/share/applications
+          mkdir -p AppDir/usr/share/icons/hicolor/scalable/apps
+          cp package/LocalActionsRunner AppDir/usr/bin/
+          cp package/act AppDir/usr/bin/
+
+          cat > AppDir/AppRun <<'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          export PATH="$HERE/usr/bin:$PATH"
+          exec "$HERE/usr/bin/LocalActionsRunner" "$@"
+          EOF
+          chmod +x AppDir/AppRun
+
+          cat > AppDir/local-actions-runner.desktop <<'EOF'
+          [Desktop Entry]
+          Name=Local Actions Runner
+          Exec=LocalActionsRunner
+          Icon=local-actions-runner
+          Type=Application
+          Categories=Development;
+          Terminal=false
+          EOF
+          cp AppDir/local-actions-runner.desktop AppDir/usr/share/applications/
+
+          cat > AppDir/usr/share/icons/hicolor/scalable/apps/local-actions-runner.svg <<'EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+            <rect width="128" height="128" rx="24" fill="#242938"/>
+            <path d="M45 30 L95 64 L45 98 Z" fill="#58d68d"/>
+          </svg>
+          EOF
+          ln -s usr/share/icons/hicolor/scalable/apps/local-actions-runner.svg AppDir/local-actions-runner.svg
+
+      - name: Download appimagetool
+        if: runner.os == 'Linux'
+        run: |
+          curl -fL \
+            https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage \
+            -o appimagetool
+          chmod +x appimagetool
+
+      - name: Create Linux AppImage
+        if: runner.os == 'Linux'
+        run: |
+          ARCH=x86_64 ./appimagetool AppDir \
+            LocalActionsRunner-x86_64.AppImage
+
+      # Windows distribution: executable and act helper in one ZIP.
+      - name: Create Windows ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Compress-Archive -Path package/* -DestinationPath LocalActionsRunner-Windows-x64.zip -Force
+
+      # macOS distribution: .app bundle and helper in a DMG.
+      - name: Create macOS DMG
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p dmg-root
+          cp -R package/LocalActionsRunner.app dmg-root/
+          cp package/act dmg-root/
+          hdiutil create \
+            -volname "Local Actions Runner" \
+            -srcfolder dmg-root \
+            -ov -format UDZO \
+            LocalActionsRunner-macOS-arm64.dmg
+
+      - name: Upload Linux artifact
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: LocalActionsRunner-x86_64.AppImage
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Windows artifact
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: LocalActionsRunner-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload macOS artifact
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
