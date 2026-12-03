@@ -1,48 +1,112 @@
-        if: runner.os == 'Linux'
+name: Build Desktop Apps
+
+'on':
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux AppImage
+            os: ubuntu-22.04
+            platform: linux
+          - name: Windows
+            os: windows-latest
+            platform: windows
+          - name: macOS
+            os: macos-14
+            platform: macos
+
+    env:
+      APP_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || format('0.0.0-dev-{0}', github.sha) }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Verify application source
+        shell: bash
+        run: |
+          test -f app.py || { echo "ERROR: app.py must be in the repository root."; exit 1; }
+          python - <<'PY'
+          import ast
+          from pathlib import Path
+          ast.parse(Path("app.py").read_text(encoding="utf-8"))
+          print("app.py syntax is valid")
+          PY
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip pyinstaller
+          if [ -f requirements.txt ]; then
+            python -m pip install -r requirements.txt
+          fi
+
+      - name: Download act for Linux
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          mkdir -p build/act
+          url="$(curl -fsSL https://api.github.com/repos/nektos/act/releases/latest |
+            python -c "import json,sys; d=json.load(sys.stdin); print(next((a['browser_download_url'] for a in d['assets'] if a['name']=='act_Linux_x86_64.tar.gz'), ''))")"
+          test -n "$url" || { echo "Could not locate Linux act release asset"; exit 1; }
+          curl -fL "$url" -o build/act.tar.gz
+          tar -xzf build/act.tar.gz -C build/act act
+          chmod +x build/act/act
+
+      - name: Download act for Windows
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $release = Invoke-RestMethod 'https://api.github.com/repos/nektos/act/releases/latest'
+          $asset = $release.assets | Where-Object { $_.name -eq 'act_Windows_x86_64.zip' } | Select-Object -First 1
+          if (-not $asset) { throw 'Could not locate Windows act release asset.' }
+          New-Item -ItemType Directory -Force build/act | Out-Null
+          Invoke-WebRequest $asset.browser_download_url -OutFile build/act.zip
+          Expand-Archive build/act.zip -DestinationPath build/act -Force
+          $exe = Get-ChildItem build/act -Recurse -Filter act.exe | Select-Object -First 1
+          if (-not $exe) { throw 'act.exe was not found in the downloaded archive.' }
+          Copy-Item $exe.FullName build/act/act.exe -Force
+
+      - name: Download act for macOS
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          mkdir -p build/act
+          url="$(curl -fsSL https://api.github.com/repos/nektos/act/releases/latest |
+            python -c "import json,sys; d=json.load(sys.stdin); print(next((a['browser_download_url'] for a in d['assets'] if a['name']=='act_Darwin_arm64.tar.gz'), ''))")"
+          test -n "$url" || { echo "Could not locate macOS arm64 act release asset"; exit 1; }
+          curl -fL "$url" -o build/act.tar.gz
+          tar -xzf build/act.tar.gz -C build/act act
+          chmod +x build/act/act
+
+      - name: Build Linux executable
+        if: matrix.platform == 'linux'
+        shell: bash
         run: |
           pyinstaller --noconfirm --clean --onefile --windowed \
             --name LocalActionsRunner app.py
-          mkdir -p package
-          cp dist/LocalActionsRunner package/
-          cp build/act/act package/
-
-      - name: Build application (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          pyinstaller --noconfirm --clean --onefile --windowed `
-            --name LocalActionsRunner app.py
-          New-Item -ItemType Directory -Force -Path package | Out-Null
-          Copy-Item dist/LocalActionsRunner.exe package/
-          Copy-Item build/act/act.exe package/
-
-      - name: Build application (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          pyinstaller --noconfirm --clean --windowed \
-            --name LocalActionsRunner app.py
-          mkdir -p package
-          cp -R dist/LocalActionsRunner.app package/
-          # Include act alongside the app for users who launch it from a terminal
-          # or configure the app to locate its bundled helper.
-          cp build/act/act package/
-
-      # Linux AppImage packaging.
-      - name: Install AppImage build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y desktop-file-utils file fuse jq
-
-      - name: Create Linux AppDir
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          mkdir -p AppDir/usr/bin AppDir/usr/share/applications
-          mkdir -p AppDir/usr/share/icons/hicolor/scalable/apps
-          cp package/LocalActionsRunner AppDir/usr/bin/
-          cp package/act AppDir/usr/bin/
-
+          mkdir -p AppDir/usr/bin AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/scalable/apps
+          cp dist/LocalActionsRunner AppDir/usr/bin/
+          cp build/act/act AppDir/usr/bin/
           cat > AppDir/AppRun <<'EOF'
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "$0")")"
@@ -50,7 +114,6 @@
           exec "$HERE/usr/bin/LocalActionsRunner" "$@"
           EOF
           chmod +x AppDir/AppRun
-
           cat > AppDir/local-actions-runner.desktop <<'EOF'
           [Desktop Entry]
           Name=Local Actions Runner
@@ -61,7 +124,6 @@
           Terminal=false
           EOF
           cp AppDir/local-actions-runner.desktop AppDir/usr/share/applications/
-
           cat > AppDir/usr/share/icons/hicolor/scalable/apps/local-actions-runner.svg <<'EOF'
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
             <rect width="128" height="128" rx="24" fill="#242938"/>
@@ -69,60 +131,75 @@
           </svg>
           EOF
           ln -s usr/share/icons/hicolor/scalable/apps/local-actions-runner.svg AppDir/local-actions-runner.svg
-
-      - name: Download appimagetool
-        if: runner.os == 'Linux'
-        run: |
-          curl -fL \
-            https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage \
-            -o appimagetool
+          curl -fL https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage -o appimagetool
           chmod +x appimagetool
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 ./appimagetool AppDir \
+            "LocalActionsRunner-${APP_VERSION}-linux-x86_64.AppImage"
 
-      - name: Create Linux AppImage
-        if: runner.os == 'Linux'
-        run: |
-          ARCH=x86_64 ./appimagetool AppDir \
-            LocalActionsRunner-x86_64.AppImage
-
-      # Windows distribution: executable and act helper in one ZIP.
-      - name: Create Windows ZIP
-        if: runner.os == 'Windows'
+      - name: Build Windows package
+        if: matrix.platform == 'windows'
         shell: pwsh
         run: |
-          Compress-Archive -Path package/* -DestinationPath LocalActionsRunner-Windows-x64.zip -Force
+          pyinstaller --noconfirm --clean --onefile --windowed --name LocalActionsRunner app.py
+          New-Item -ItemType Directory -Force package | Out-Null
+          Copy-Item dist/LocalActionsRunner.exe package/
+          Copy-Item build/act/act.exe package/
+          Compress-Archive -Path package/* -DestinationPath "LocalActionsRunner-$env:APP_VERSION-windows-x64.zip" -Force
 
-      # macOS distribution: .app bundle and helper in a DMG.
-      - name: Create macOS DMG
-        if: runner.os == 'macOS'
+      - name: Build macOS package
+        if: matrix.platform == 'macos'
+        shell: bash
         run: |
+          pyinstaller --noconfirm --clean --windowed --name LocalActionsRunner app.py
           mkdir -p dmg-root
-          cp -R package/LocalActionsRunner.app dmg-root/
-          cp package/act dmg-root/
-          hdiutil create \
-            -volname "Local Actions Runner" \
-            -srcfolder dmg-root \
-            -ov -format UDZO \
-            LocalActionsRunner-macOS-arm64.dmg
+          cp -R dist/LocalActionsRunner.app dmg-root/
+          cp build/act/act dmg-root/
+          hdiutil create -volname "Local Actions Runner" -srcfolder dmg-root -ov -format UDZO \
+            "LocalActionsRunner-${APP_VERSION}-macos-arm64.dmg"
 
       - name: Upload Linux artifact
-        if: runner.os == 'Linux'
+        if: matrix.platform == 'linux'
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: LocalActionsRunner-x86_64.AppImage
+          name: LocalActionsRunner-linux-x86_64
+          path: LocalActionsRunner-${{ env.APP_VERSION }}-linux-x86_64.AppImage
           if-no-files-found: error
           retention-days: 14
 
       - name: Upload Windows artifact
-        if: runner.os == 'Windows'
+        if: matrix.platform == 'windows'
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: LocalActionsRunner-Windows-x64.zip
+          name: LocalActionsRunner-windows-x64
+          path: LocalActionsRunner-${{ env.APP_VERSION }}-windows-x64.zip
           if-no-files-found: error
           retention-days: 14
 
       - name: Upload macOS artifact
-        if: runner.os == 'macOS'
+        if: matrix.platform == 'macos'
         uses: actions/upload-artifact@v4
         with:
+          name: LocalActionsRunner-macos-arm64
+          path: LocalActionsRunner-${{ env.APP_VERSION }}-macos-arm64.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-release:
+    name: Publish versioned GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform builds
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Local Actions Runner ${{ github.ref_name }}
+          generate_release_notes: true
+          files: release-assets/*
