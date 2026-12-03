@@ -1,160 +1,172 @@
 # Local Actions Runner
 
-A desktop application for running GitHub Actions workflows locally on Linux using
-[`nektos/act`](https://github.com/nektos/act).
+Local Actions Runner is a desktop application for testing GitHub Actions
+workflows on your own computer. It uses
+[`nektos/act`](https://github.com/nektos/act) to execute workflows in containers
+and provides a graphical interface for selecting a repository, workflow, event,
+and run options.
 
-The app provides a graphical interface for selecting a repository, choosing a
-workflow and event, and viewing the run output. It is intended to make local
-workflow testing easier before pushing changes to GitHub.
+The goal is to help developers test workflows locally before pushing changes
+to GitHub.
 
-> **Compatibility note:** `act` implements a large subset of GitHub Actions, but
-> it is not a complete replacement for GitHub-hosted runners. Workflows that rely
-> on GitHub-specific services, permissions, secrets, hosted-runner behavior, or
-> other unavailable services may need adjustments.
+> **Compatibility:** `act` supports a substantial portion of GitHub Actions, but
+> it is not a complete implementation of GitHub-hosted runners. Some workflows
+> may need adjustments or may not run locally, especially those that depend on
+> GitHub-hosted services, permissions, secrets, or runner-specific behavior.
 
-## Features
+## Download
 
-- Select a local repository.
-- Select a workflow YAML file.
-- Choose the event to simulate.
-- Optionally run a specific job.
-- Configure the runner image mapping.
-- Perform a dry run.
-- View command output and execution logs in the app.
-- Use the bundled `act` executable in packaged builds.
+**Download the latest version from the repository's [Releases](../../releases)
+page.**
 
-## Requirements
+Choose the download for your operating system:
 
-- Linux (the initial packaged build targets x86_64).
-- Python 3.10 or newer when running from source.
-- Tkinter for the desktop interface.
-- Docker, or a Docker-compatible Podman service/socket.
-- Internet access the first time runner images or workflow action dependencies
-  need to be downloaded.
+| Operating system | Download |
+| --- | --- |
+| Linux (x86_64) | AppImage |
+| Windows (x64) | ZIP containing the application executable and `act` |
+| macOS (Apple Silicon / ARM64) | DMG |
 
-The AppImage bundles the application and `act`; it does **not** bundle Docker,
-Podman, container images, or every dependency required by individual workflows.
+After downloading, follow the relevant launch instructions below. If no release
+is available yet, check back later or use a build artifact from the repository's
+GitHub Actions page if one has been published for testing.
 
-## Fedora setup
+### Linux
 
-Install Podman:
+1. Download the Linux AppImage from **Releases**.
+2. Open a terminal in the download folder.
+3. Make the file executable:
+
+   ```bash
+   chmod +x LocalActionsRunner-x86_64.AppImage
+   ```
+
+4. Launch it:
+
+   ```bash
+   ./LocalActionsRunner-x86_64.AppImage
+   ```
+
+A compatible container engine is required. Docker or Podman can be used. On
+Fedora with rootless Podman, for example:
 
 ```bash
 sudo dnf install podman
-```
-
-Enable the user socket:
-
-```bash
 systemctl --user enable --now podman.socket
-```
-
-Point Docker-compatible clients (including `act`) at the Podman socket:
-
-```bash
 export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/podman/podman.sock"
 ```
 
-Start the application from the same terminal if your environment requires that
-variable to be present.
+Launch the AppImage from the same terminal so it inherits `DOCKER_HOST`.
 
-You can verify the socket is active with:
+### Windows
 
-```bash
-systemctl --user status podman.socket
-```
+1. Download the Windows ZIP from **Releases**.
+2. Extract the ZIP to a folder.
+3. Run `LocalActionsRunner.exe`.
 
-A Docker installation can also be used instead, provided its daemon is running
-and accessible to your user.
+A working Docker-compatible container engine must be installed and running.
+The `act.exe` helper should remain alongside the application executable.
 
-## Run from source
+### macOS
 
-Clone the repository and enter its directory:
+1. Download the macOS DMG from **Releases**.
+2. Open the DMG.
+3. Move the application to the Applications folder, if desired.
+4. Open Local Actions Runner.
 
-```bash
-git clone https://github.com/OWNER/REPOSITORY.git
-cd REPOSITORY
-```
+A working Docker-compatible container engine must be installed and running.
+The packaged `act` helper must remain available to the application. Depending
+on macOS security settings, the first launch may require approval in System
+Settings.
 
-Create a virtual environment and install dependencies:
+## Requirements
 
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-```
+- A supported operating system and matching release build.
+- Docker or a Docker-compatible Podman service/socket.
+- Internet access when workflow actions or container images need to be
+  downloaded.
+- Any additional tools or services required by the workflow being tested.
 
-If the repository contains a `requirements.txt`, install it:
-
-```bash
-python -m pip install -r requirements.txt
-```
-
-Launch the app:
-
-```bash
-python3 app.py
-```
-
-The `act` executable must be installed and available on `PATH` when running from
-source, unless the application is configured to use a local `act` binary.
-
-## Build the Linux AppImage with GitHub Actions
-
-The repository's workflow is intended to build an x86_64 AppImage automatically.
-
-1. Push the repository, including `.github/workflows/appimage.yml`, to GitHub.
-2. Open the repository's **Actions** tab.
-3. Run **Build Local Actions Runner AppImage**, or push a change to the
-   configured branch.
-4. Open the completed workflow run.
-5. Download the `LocalActionsRunner-Linux-AppImage` artifact.
-
-The AppImage is a build artifact, not a complete container environment. Docker
-or Podman must still be installed and configured on the computer where workflows
-will run.
+The application package includes the desktop application and the `act` helper.
+It does **not** include Docker or Podman, container images, or every dependency
+required by individual workflows.
 
 ## Using the application
 
-1. Start Docker or the Podman socket.
-2. Open Local Actions Runner.
-3. Select the local repository containing the workflow.
-4. Choose the workflow YAML file.
-5. Select the event to simulate (for example, `push` or `workflow_dispatch`).
-6. Optionally enter a job ID or change the runner image mapping.
-7. Use dry-run mode first if you want to inspect what `act` intends to execute.
-8. Start the run and inspect the output.
+1. **Start your container engine.** Make sure Docker is running, or that your
+   Podman socket is active and configured.
+2. **Launch Local Actions Runner.**
+3. **Select a repository.** Choose the local folder containing the Git
+   repository whose workflow you want to test.
+4. **Choose a workflow.** Select the workflow YAML file from the repository's
+   `.github/workflows` directory.
+5. **Choose an event.** Select the event you want to simulate, such as `push`
+   or `workflow_dispatch`.
+6. **Optionally choose a job.** If you only want to run one job, enter or select
+   its job ID.
+7. **Review runner settings.** Check the runner image mapping and other
+   available options.
+8. **Use dry-run first.** When available, dry-run mode lets you inspect the
+   planned execution before starting it.
+9. **Run the workflow.** Start the run and follow the output and logs in the
+   application.
 
-Workflow execution can run arbitrary commands and download code or dependencies.
-Only run workflows and actions you trust. Consider using a disposable repository
-or isolated environment when testing unfamiliar workflows.
+The exact options shown may vary between application versions.
+
+## Features
+
+- Select a local Git repository.
+- Choose a workflow YAML file.
+- Select an event to simulate.
+- Optionally target a specific job.
+- Configure runner image mappings.
+- Run in dry-run mode.
+- View execution output and logs in the desktop interface.
+- Use the bundled `act` executable in packaged releases.
+
+## Security
+
+GitHub Actions workflows can execute shell commands, download dependencies,
+access files, and use credentials supplied to them. Only run workflows and
+third-party actions that you trust. Be careful when supplying secrets, and
+consider using a disposable repository or isolated environment when testing
+unfamiliar workflows.
 
 ## Troubleshooting
 
-### The app cannot connect to Docker
+### The application cannot connect to Docker or Podman
 
-Make sure Docker is running, or that the Podman user socket is active. For
-rootless Podman, confirm `DOCKER_HOST` points to the socket shown above and that
-the app was launched from an environment where that variable is set.
+Confirm that Docker is running or that the Podman user socket is active. For
+rootless Podman, check that `DOCKER_HOST` points to the correct socket and that
+the application was launched with that environment variable available.
 
-### A workflow behaves differently from GitHub
+### A workflow works on GitHub but not locally
 
-Local execution through `act` is not identical to GitHub-hosted runners. Check
-the workflow's use of secrets, GitHub context, service containers, permissions,
-runner images, and GitHub-hosted services.
+Local execution through `act` is not identical to GitHub-hosted execution.
+Review the workflow's use of secrets, GitHub context, permissions, service
+containers, runner images, and GitHub-hosted services. Some features may not be
+available locally.
 
 ### An action cannot be downloaded or executed
 
-Check network access and the action's requirements. Some actions depend on
-GitHub APIs, hosted services, or runner features that may not be available
-locally.
+Check network connectivity and the action's requirements. Some actions depend
+on GitHub APIs, hosted services, or runner capabilities that may not be
+available in a local environment.
+
+### I found a bug
+
+Open an issue in the repository and include your operating system, application
+version, container engine, relevant workflow configuration, and error output.
+Remove secrets, tokens, and other sensitive information before sharing logs.
 
 ## Project status
 
-This project is under active development. The initial focus is local Linux
-workflow testing and reliable AppImage packaging. Compatibility and platform
-support will evolve as testing identifies gaps.
+Local Actions Runner is under active development. Platform support and workflow
+compatibility may change as development continues. Check the
+[Releases](../../releases) page for available versions and release notes.
+
+Contributions, bug reports, and feature requests are welcome.
 
 ## License
 
-This project is licensed under the MIT License. See [LICENSE](LICENSE).
+This project is distributed under the MIT License. See [LICENSE](LICENSE).
